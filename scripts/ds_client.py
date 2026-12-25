@@ -1,8 +1,12 @@
 """Shared DeepSeek vision client for the deepseek-v4-flash-vision-rag skill.
 
-封装了实测验证过的所有 API 细节与坑（详见 references/api-notes.md）：
-- deepseek-v4-flash-vision-exp 默认开启推理，reasoning tokens 计入 max_tokens，
-  小 max_tokens 会得到空 content；用 extra_body={"thinking": {"type": "disabled"}} 关闭。
+封装了验证过的 API 细节与坑（详见 references/api-notes.md），2026-12 在
+deepseek-flash（DeepSeek-V4.1-Flash）上复测：
+- 模型名用 deepseek-flash（旧名 deepseek-v4-flash-vision-exp 已下线，仅剩兼容路由）。
+- 默认开启思考模式（effort 默认 high），reasoning tokens 计入 max_tokens，
+  小 max_tokens 会得到空 content；批量任务用 extra_body={"thinking": {"type": "disabled"}}
+  关闭，深读回答用 reasoning_effort="low|high|max" 控制强度。
+- 思考模式下 temperature / presence_penalty / frequency_penalty 不生效（传了也被忽略）。
 - JSON Output 偶发空 content，必须重试。
 - Files API：purpose=user_data，file_id 引用单图最大 64MiB，绕开 48MiB 请求体限制。
 """
@@ -10,15 +14,34 @@ import json
 import os
 import random
 import re
+import sys
 import time
+from pathlib import Path
 
 from openai import OpenAI
 
-API_KEY = os.environ.get("DEEPSEEK_API_KEY", "sk-5c1b5c6623a670ba14604d7")
 BASE_URL = os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
-MODEL = os.environ.get("DEEPSEEK_VISION_MODEL", "deepseek-v4-flash-vision-exp")
+MODEL = (os.environ.get("DEEPSEEK_MODEL")
+         or os.environ.get("DEEPSEEK_VISION_MODEL")
+         or "deepseek-flash")
 
 THINKING_OFF = {"thinking": {"type": "disabled"}}
+THINKING_ON = {"thinking": {"type": "enabled"}}
+
+
+def _load_api_key() -> str:
+    """密钥来源（按优先级）：环境变量 DEEPSEEK_API_KEY > ~/.deepseek_api_key 首行。
+    本 skill 会公开分发，密钥绝不能硬编码在代码里。"""
+    key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
+    if not key:
+        kf = Path.home() / ".deepseek_api_key"
+        if kf.is_file():
+            key = kf.read_text(encoding="utf-8").strip().splitlines()[0].strip()
+    if not key:
+        sys.exit("[error] 未找到 DeepSeek API key，二选一：\n"
+                 "  1) 设置环境变量 DEEPSEEK_API_KEY\n"
+                 "  2) 把 key 写入 ~/.deepseek_api_key 文件首行（仅存在于本机，不随 skill 分发）")
+    return key
 
 
 class ChatError(RuntimeError):
@@ -57,21 +80,25 @@ def parse_json_lenient(text):
 class DSClient:
     def __init__(self, api_key=None, base_url=None, model=None):
         self.client = OpenAI(
-            api_key=api_key or API_KEY,
+            api_key=api_key or _load_api_key(),
             base_url=base_url or BASE_URL,
             max_retries=0,  # 重试与退避由本类统一控制
         )
         self.model = model or MODEL
 
-    def chat(self, blocks, system=None, thinking=False, json_mode=False,
+    def chat(self, blocks, system=None, thinking=False, effort=None, json_mode=False,
              max_tokens=8192, temperature=0.1, retries=4, timeout=600):
-        """调用 vision 模型，返回 (text, finish_reason)。自动重试空 content 与网络错误。"""
+        """调用视觉模型，返回 (text, finish_reason)。自动重试空 content 与网络错误。
+        thinking=False 关闭思考（快/省）；thinking=True 开启思考，effort 取 low/high/max（默认 high）。"""
         messages = []
         if system:
             messages.append({"role": "system", "content": system})
         messages.append({"role": "user", "content": blocks})
         kwargs = dict(model=self.model, messages=messages, max_tokens=max_tokens, timeout=timeout)
-        if not thinking:
+        if thinking:
+            kwargs["reasoning_effort"] = effort or "high"
+            kwargs["extra_body"] = THINKING_ON
+        else:
             kwargs["temperature"] = temperature
             kwargs["extra_body"] = THINKING_OFF
         if json_mode:

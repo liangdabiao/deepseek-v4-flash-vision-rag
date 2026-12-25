@@ -158,9 +158,9 @@ def deep_read(client, index, files_map, pages, question):
     text_parts = [f"<第{p}页>\n{index['page_texts'][p - 1]}\n</第{p}页>" for p in pages]
     blocks.append({"type": "text",
                    "text": "重点页文本层：\n" + "\n".join(text_parts) + f"\n\n用户问题：{question}"})
-    # 深读开推理（质量优先）；reasoning 计入 max_tokens，因此给足预算
+    # 深读开推理（质量优先，effort 默认 high）；reasoning 计入 max_tokens，因此给足预算
     text, finish = client.chat(blocks, system=DEEP_SYSTEM, thinking=True,
-                               max_tokens=8192, retries=3)
+                               max_tokens=16384, retries=3)
     if finish == "length":
         text += "\n\n（注：回答因长度限制被截断）"
     return text

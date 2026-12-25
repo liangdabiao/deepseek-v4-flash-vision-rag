@@ -1,9 +1,9 @@
 ---
 name: deepseek-v4-flash-vision-rag
-description: 基于DeepSeek视觉大模型（deepseek-v4-flash-vision-exp）的PDF深度问答与检索（vision RAG）。当用户提到 PDF、文档、资料、报告、论文、电子书、手册、说明书，并想提问、查找、搜索、总结或理解其内容，或问"在哪一页"、"引用原文"、要页面截图时，使用本skill。支持扫描版、图表、表格、代码的视觉理解；回答带物理页码引用，并把命中页原图展示给用户。
+description: 基于DeepSeek视觉大模型（deepseek-flash，DeepSeek-V4.1-Flash）的PDF深度问答与检索（vision RAG）。当用户提到 PDF、文档、资料、报告、论文、电子书、手册、说明书，并想提问、查找、搜索、总结或理解其内容，或问"在哪一页"、"引用原文"、要页面截图时，使用本skill。支持扫描版、图表、表格、代码的视觉理解；回答带物理页码引用，并把命中页原图展示给用户。
 ---
 
-# DeepSeek V4-Flash Vision RAG
+# DeepSeek Flash Vision RAG
 
 用 DeepSeek 视觉大模型"看懂"整份 PDF：先为每页建立视觉索引（一次性、缓存复用），
 再对用户问题做 本地粗筛 → 视觉精排 → 深读回答，回答带 `[第N页]` 引用，
@@ -14,8 +14,9 @@ description: 基于DeepSeek视觉大模型（deepseek-v4-flash-vision-exp）的P
 
 ## 环境
 
-- Python 依赖：`openai`、`pymupdf(fitz)`（本机已装；缺了先 `pip install`）
-- API key：默认已内置；可用环境变量 `DEEPSEEK_API_KEY` 覆盖
+- Python 依赖：`openai`、`pymupdf(fitz)`（缺了 `pip install openai pymupdf`）
+- API key：不内置；从环境变量 `DEEPSEEK_API_KEY` 或本机 `~/.deepseek_api_key` 文件首行读取
+- 模型：`deepseek-flash`（DeepSeek-V4.1-Flash；可用 `DEEPSEEK_MODEL` 覆盖）
 - 所有脚本在 `scripts/` 下，Windows 下可直接 `python scripts/xxx.py`
 
 ## 工作流
@@ -26,7 +27,7 @@ description: 基于DeepSeek视觉大模型（deepseek-v4-flash-vision-exp）的P
 python scripts/ingest.py "<pdf路径>"
 ```
 
-- 渲染每页 → Files API 上传 → 分批视觉分析 → 落盘 `scripts/.cache/<sha>/index.json`
+- 渲染每页 → Files API 上传 → 分批视觉分析 → 落盘 `.cache/<sha>/index.json`（skill 根目录下）
 - 120 页约 3–5 分钟、5 次模型调用；重复运行直接命中缓存
 - 常用参数：`--force` 重建索引；`--limit N` 只索引前 N 页（大文档先试水）；
   `--clean` 删本地缓存
@@ -76,6 +77,6 @@ python scripts/show.py "<pdf路径>" --pages 6,7 [--dpi 220]
 
 - 首次 ingest 慢（分钟级）是正常的；告知用户后续提问秒级响应
 - `--limit` 建过的索引是部分的，之后不带 `--limit` 重跑会自动补全
-- API 细节（推理开关、384 token/图、Files API 限制等坑）见
+- API 细节（模型名/思考开关、单图约 1000 token、Files API 限制等坑）见
   `references/api-notes.md`，改 `scripts/ds_client.py` 前必读
 - 索引/缓存结构见 `references/index-schema.md`

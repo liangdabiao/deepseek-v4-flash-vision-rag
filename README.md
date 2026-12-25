@@ -1,9 +1,9 @@
-# DeepSeek V4-Flash Vision RAG
+# DeepSeek Flash Vision RAG
 
 > 让 AI **真正"看懂"** 一份 PDF，然后你对它提问：它告诉你答案、答案在第几页，
 > 并把那一页的原图展示出来给你核对。
 
-基于 DeepSeek 视觉大模型 `deepseek-v4-flash-vision-exp` 的 PDF 深度问答与检索
+基于 DeepSeek 视觉大模型 `deepseek-flash`（DeepSeek-V4.1-Flash）的 PDF 深度问答与检索
 （vision RAG）agent skill。支持文字版 PDF，也支持**扫描版**；能看懂
 **图表、表格、代码块、公式**，而不只是认字。
 
@@ -98,7 +98,7 @@ PDF ──渲染──> 每页一张图片 ──上传──> DeepSeek 文件�
 
 | 方案 | 每次提问的成本 | 看得懂图表/扫描件吗 | 页码引用 |
 |---|---|---|---|
-| A. 每次把整本 PDF 塞给模型 | 约 4.6 万图片 token，几十秒 | 能 | 能 |
+| A. 每次把整本 PDF 塞给模型 | 约 12 万图片 token，几十秒 | 能 | 能 |
 | B. 传统文本 RAG（只搜文字） | 便宜快 | **不能** | 常错 |
 | C. PageIndex（本项目的参考原型） | 只生成目录树，**没有问答** | 不能 | 靠模型猜+修复循环 |
 | **本 skill** | **2 次调用、几千 token、秒级** | **能**（看的是页面图） | **天然精确** |
@@ -112,10 +112,11 @@ PDF ──渲染──> 每页一张图片 ──上传──> DeepSeek 文件�
 ### 环境要求
 
 ```bash
-pip install openai pymupdf   # 本机一般已装好
+pip install openai pymupdf   # 缺了先装
 ```
 
-API key 默认内置；可用环境变量 `DEEPSEEK_API_KEY` 覆盖。
+模型固定用 `deepseek-flash`（可用环境变量 `DEEPSEEK_MODEL` 覆盖）。
+API key 不内置：设置环境变量 `DEEPSEEK_API_KEY`，或把 key 写入 `~/.deepseek_api_key` 文件首行（仅本机）。
 
 ### 1. 建索引（每份 PDF 一次）
 
@@ -172,24 +173,31 @@ deepseek-v4-flash-vision-rag/
 
 | 操作 | API 调用 | 图片 token | 说明 |
 |---|---|---|---|
-| 建索引（120 页） | 5 次批量 + 120 次上传 | 约 4.6 万 | 一次付费，永久复用 |
-| 提问 | 2 次 | 约 0.6~1.5 万 | 精排 12 图 + 深读约 10 图 |
+| 建索引（120 页） | 5 次批量 + 120 次上传 | 约 12 万 | 一次付费，永久复用 |
+| 提问 | 2 次 | 约 2~2.5 万 | 精排 12 图 + 深读约 10 图（≈1000 token/页） |
 | 看指定页 | 0 次 | 0 | 纯本地渲染 |
 
-单图 token 封顶 384（API 自动缩放到约 800×800），所以页数翻倍成本才翻倍，
-图片分辨率不影响费用。
+`deepseek-flash` 单图 token 按像素面积计（≈宽×高/1600，封顶约 1000）：150dpi A4 页
+≈1000 token/页。所以成本随页数线性增长，与渲染分辨率基本无关（150dpi 再往上不会多扣）。
+按官方输入价（高峰 2 元 / 百万 token）算，120 页建一次索引约 0.24 元，一次提问约 0.05 元。
 
 ## 八、DeepSeek API 要点（实测踩坑记录，详版见 references/api-notes.md）
 
-1. **默认是推理模型**：reasoning 计入 `max_tokens`，预算小了会得到**空 content**
-   且不报错。本 skill 对批量任务用 `extra_body={"thinking":{"type":"disabled"}}`
-   关推理（快/省/稳），深读回答时再打开（质量）。
+模型用 `deepseek-flash`（DeepSeek-V4.1-Flash，1M 上下文 / 单次输出上限 384K，支持文本+图像输入）；
+旧名 `deepseek-v4-flash-vision-exp` 已下线（仅剩兼容路由），不要再写旧名。
+
+1. **默认是思考模式**（`effort` 默认 high）：reasoning 计入 `max_tokens`，预算小了会得到
+   **空 content** 且不报错。本 skill 对批量任务用 `extra_body={"thinking":{"type":"disabled"}}`
+   关思考（快/省/稳），深读回答时再打开（`reasoning_effort` 可调 low/high/max，默认 high）。
+   思考模式下 `temperature` 等采样参数不生效。
 2. **JSON Output 偶发空回复**：所有调用都带重试 + 指数退避，不要绕过
    `ds_client.py` 直接调 SDK。
 3. **Files API**：页图上传一次永久复用（file_id），绕开 48MiB 请求体限制；
    失效自动检测重传。
-4. **批量打包**：25 页/请求，`[第N页]` 文本标签与图片交错排列，页码不会乱；
-   截断自动对半拆批。
+4. **批量打包**：25 页/请求（≈2.5 万 image token，1M 上下文绰绰有余），`[第N页]`
+   文本标签与图片交错排列，页码不会乱；截断自动对半拆批。
+5. **图片 token 按面积计**：≈宽×高/1600，封顶约 1000/图；150dpi A4 页 ≈1000 token。
+   不要用 `detail=low`（≈200 token，但小字/细节会糊）。
 
 ## 九、常见问题
 

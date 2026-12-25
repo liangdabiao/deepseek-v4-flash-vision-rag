@@ -7,7 +7,7 @@
   "pdf": "绝对路径",
   "pdf_name": "test.pdf",
   "sha256": "全文哈希，缓存键",
-  "model": "deepseek-v4-flash-vision-exp",
+  "model": "deepseek-flash",
   "created": "ISO 时间",
   "total_pages": 120,          // PDF 实际页数
   "pages_indexed": 120,        // 已索引页数（--limit 时小于 total_pages）
